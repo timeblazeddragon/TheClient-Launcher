@@ -1,0 +1,29 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: ./gradlew.bat test jar
+      - run: ./windows/build.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        id: unsigned
+        with: { name: TheClient-unsigned, path: build/app/TheClient.exe }
+      # Switched on once SignPath has accepted the project.
+      - if: vars.SIGNPATH_ORGANIZATION != '' && startsWith(github.ref, 'refs/tags/v')
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION }}
+          project-slug: TheClient
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: build/signed
