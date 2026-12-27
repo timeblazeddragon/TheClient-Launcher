@@ -1,0 +1,55 @@
+#!/bin/bash
+# Puts the launcher and Mojang's Java in place, then starts the launcher. Uses only what every Mac has.
+set -u
+ROOT="${THECLIENT_FOLDER:-$HOME/Library/Application Support/TheClient}"
+HERE="$(cd "$(dirname "$0")/.." && pwd)/Resources"
+PART="java-runtime-epsilon"
+HOME_DIR="$ROOT/java/$PART"
+JAVA="$HOME_DIR/jre.bundle/Contents/Home/bin/java"
+LIST="https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
+say() { osascript -e "display notification \"$1\" with title \"TheClient\"" >/dev/null 2>&1; }
+stop() { osascript -e "display dialog \"$1\" with title \"TheClient\" buttons {\"OK\"} default button 1" >/dev/null 2>&1; exit 1; }
+mkdir -p "$ROOT/launcher" "$ROOT/java" || stop "The folder for TheClient could not be made."
+for f in "$HERE"/launcher-*.jar; do
+	to="$ROOT/launcher/$(basename "$f")"
+	cmp -s "$f" "$to" || { cp "$f" "$to.part" && mv "$to.part" "$to"; }
+done
+if [ ! -f "$HOME_DIR.ready" ] || [ ! -x "$JAVA" ]; then
+	say "Getting Java from Mojang. This happens only once and takes a minute."
+	KIND="mac-os"; [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] && KIND="mac-os-arm64"
+	WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+	if [ ! -f "$HOME_DIR.json" ]; then
+		curl -fsSL "$LIST" -o "$WORK/all.json" || stop "Mojang did not answer. Is the internet working?"
+		read -r URL SUM <<< "$(osascript -l JavaScript - "$WORK/all.json" "$KIND" "$PART" <<'JS'
+function run(a) { ObjC.import('Foundation'); const t = $.NSString.stringWithContentsOfFileEncodingError(a[0], 4, null).js; const m = JSON.parse(t)[a[1]][a[2]][0].manifest; return m.url + ' ' + m.sha1; }
+JS
+)"
+		curl -fsSL "$URL" -o "$WORK/list.json" || stop "Java could not be loaded."
+		[ "$(shasum "$WORK/list.json" | cut -d' ' -f1)" = "$SUM" ] || stop "The list of files arrived broken. Please try again."
+		cp "$WORK/list.json" "$HOME_DIR.json"
+	fi
+	# one line for each thing: kind, checksum or goal, runs or not, address, place
+	osascript -l JavaScript - "$HOME_DIR.json" > "$WORK/todo" <<'JS'
+function run(a) { ObjC.import('Foundation'); const t = $.NSString.stringWithContentsOfFileEncodingError(a[0], 4, null).js, f = JSON.parse(t).files; return Object.keys(f).filter(k => !k.split('/').includes('..') && !k.startsWith('/')).map(k => { const v = f[k]; return v.type === 'directory' ? ['d', '-', '-', '-', k].join('\t') : v.type === 'link' ? ['l', v.target, '-', '-', k].join('\t') : ['f', v.downloads.raw.sha1, v.executable ? 'x' : '-', v.downloads.raw.url, k].join('\t'); }).join('\n'); }
+JS
+	: > "$WORK/curl"; : > "$WORK/sums"
+	while IFS=$'\t' read -r kind sum runs url place; do
+		to="$HOME_DIR/$place"
+		case "$kind" in
+			d) mkdir -p "$to" ;;
+			f) mkdir -p "$(dirname "$to")"; printf 'url = "%s"\noutput = "%s"\n' "$url" "$to" >> "$WORK/curl"; printf '%s  %s\n' "$sum" "$to" >> "$WORK/sums" ;;
+		esac
+	done < "$WORK/todo"
+	curl -fsSL --retry 3 --parallel --parallel-max 12 --config "$WORK/curl" || stop "Java could not be loaded. Is the internet working?"
+	shasum -s -c "$WORK/sums" || stop "A file arrived broken. Please try again."
+	while IFS=$'\t' read -r kind sum runs url place; do
+		to="$HOME_DIR/$place"
+		[ "$kind" = "f" ] && [ "$runs" = "x" ] && chmod +x "$to"
+		[ "$kind" = "l" ] && { mkdir -p "$(dirname "$to")"; ln -sf "$sum" "$to"; }
+	done < "$WORK/todo"
+	touch "$HOME_DIR.ready"
+	rm -rf "$WORK"; trap - EXIT
+fi
+# the launcher keeps itself new, so the newest one is started
+JAR="$(ls "$ROOT/launcher"/launcher-*.jar | sort -t- -k2 -V | tail -1)"
+exec "$JAVA" -Xmx512m -Xdock:name=TheClient "-Xdock:icon=$HERE/icon.icns" -jar "$JAR" --folder "$ROOT"
