@@ -1,0 +1,6 @@
+gradlew text eol=lf
+mac/TheClient text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.ico binary
+*.icns binary

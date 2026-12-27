@@ -1,0 +1,12 @@
+// The launcher as one jar. windows/Start.cs makes TheClient.exe out of it, mac/Zip.java makes the Mac app.
+plugins { id 'java' }
+repositories { mavenCentral() }
+version = '1.0.0'
+dependencies {
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+base { archivesName = 'launcher' }
+tasks.withType(JavaCompile).configureEach { options.release = 17; options.encoding = 'UTF-8' }
+jar { manifest { attributes 'Main-Class': 'theclient.launcher.Main', 'Implementation-Version': project.version } }
+test { useJUnitPlatform() }
