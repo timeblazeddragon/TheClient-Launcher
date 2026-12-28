@@ -14,8 +14,11 @@ The launcher is free software under the [GNU GPL, version 3](LICENSE). TheClient
 ## Build it
 Java 21: `./gradlew test jar`, then on Windows `windows/build.ps1`. The result is `build/app/TheClient.exe`.
 
+## What it puts on your computer
+On Windows, `TheClient.exe` asks if it should install itself. If you say yes, it does that for your user, without administrator rights: a copy in `%LOCALAPPDATA%\Programs\TheClient`, an entry in the Start menu and one in Settings > Apps. The game, your worlds and your settings are in `%APPDATA%\TheClient` (Mac: `~/Library/Application Support/TheClient`).
+
 ## Remove it
-Delete `TheClient.exe` and the folder `%APPDATA%\TheClient` (Mac: `~/Library/Application Support/TheClient`). Your worlds are in that folder, so copy them first. The launcher changes nothing else on your computer.
+Windows: Settings > Apps > TheClient > Uninstall. Mac: delete the app. Your worlds and settings stay. To remove them too, delete the folder of the game, but copy your worlds first.
 
 ## Code signing policy
 Not signed yet. We are applying for this: free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
