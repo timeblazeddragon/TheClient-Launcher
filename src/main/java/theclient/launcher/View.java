@@ -41,6 +41,10 @@ final class View extends JPanel {
 	private String message = "";
 	private Game.Progress work;
 	private boolean running;
+	/** The search for updates is over. */
+	private volatile boolean looked;
+	/** The last game ended with a problem, and the window still says so. */
+	private boolean trouble;
 	private BufferedImage small;
 
 	View(Home home, boolean live) {
@@ -55,10 +59,19 @@ final class View extends JPanel {
 		addMouseListener(m); addMouseMotionListener(m); addMouseWheelListener(m);
 		addKeyListener(new KeyAdapter() { @Override public void keyPressed(KeyEvent e) { switch (e.getKeyCode()) { case KeyEvent.VK_LEFT -> turn(-1); case KeyEvent.VK_RIGHT -> turn(1); case KeyEvent.VK_ENTER -> play(); case KeyEvent.VK_ESCAPE -> page = ""; default -> { } } repaint(); } });
 		// nothing is painted while the window is hidden or the game runs, so the game gets the whole computer
-		timer = new Timer(40, e -> { var w = SwingUtilities.getWindowAncestor(this); if (w == null || !w.isActive() && work == null || running) return; at += (pick - at) * .2; zoom += ((work != null && work.part() >= 1 ? 1 : 0) - zoom) * .1; repaint(); });
+		timer = new Timer(40, e -> { if (looked && home.next != null && idle()) { Path to = home.next; home.next = null; Swap.to(to, home.root, this); return; } var w = SwingUtilities.getWindowAncestor(this); if (w == null || !w.isActive() && work == null || running) return; at += (pick - at) * .2; zoom += ((work != null && work.part() >= 1 ? 1 : 0) - zoom) * .1; repaint(); });
 		if (!live) return;
 		timer.start();
-		run(() -> { if (home.update && !home.feed.isEmpty()) { String n = home.update(); if (!n.isEmpty()) say("TheClient " + n + " is here.", true); } });
+		run(() -> { if (home.update && !home.feed.isEmpty()) { try { String n = home.update(); if (!n.isEmpty()) say("TheClient " + n + " is here.", true); } finally { SwingUtilities.invokeLater(() -> looked = true); } } });
+	}
+	String message() { return message; }
+	void message(String s) { message = s; repaint(); }
+	void end() { timer.stop(); }
+	/** Nobody would miss this window: no game, no download, no other page, no dialog on top. */
+	private boolean idle() {
+		if (work != null || running || trouble || !page.isEmpty() || !(SwingUtilities.getWindowAncestor(this) instanceof java.awt.Frame f) || !f.isShowing() || (f.getExtendedState() & java.awt.Frame.ICONIFIED) != 0) return false;
+		for (var w : f.getOwnedWindows()) if (w.isShowing()) return false;
+		return true;
 	}
 	private interface Act { void run() throws Exception; }
 	private void run(Act a) { Thread t = new Thread(() -> { try { a.run(); } catch (Exception e) { say(e.getMessage() == null ? "That did not work: " + e : e.getMessage(), false); } }, "TheClient launcher"); t.setDaemon(true); t.start(); }
@@ -75,7 +88,7 @@ final class View extends JPanel {
 		// the game starts as the demo and is unlocked by signing in there
 		Pack p = home.packs.get(pick);
 		Game.Progress w = work = new Game.Progress();
-		message = ""; page = "";
+		message = ""; page = ""; trouble = false;
 		run(() -> {
 			try {
 				Game g = new Game(home.root, p, w);
@@ -86,7 +99,7 @@ final class View extends JPanel {
 				var window = SwingUtilities.getWindowAncestor(this);
 				SwingUtilities.invokeLater(() -> { running = true; work = null; message = "TheClient is running."; repaint(); if (home.hide && window != null) window.setVisible(false); });
 				int end = game.waitFor();
-				SwingUtilities.invokeLater(() -> { running = false; zoom = 0; message = end == 0 ? "" : "The game stopped with a problem. Settings, Open the log shows more."; if (window != null) window.setVisible(true); repaint(); });
+				SwingUtilities.invokeLater(() -> { running = false; zoom = 0; trouble = end != 0; message = end == 0 ? "" : "The game stopped with a problem. Settings, Open the log shows more."; if (window != null) window.setVisible(true); repaint(); });
 			} finally { SwingUtilities.invokeLater(() -> { if (work == w) work = null; repaint(); }); }
 		});
 	}

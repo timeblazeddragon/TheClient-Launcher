@@ -30,7 +30,7 @@ public final class Main {
 			v.setPreferredSize(new Dimension(1000, 620));
 			f.setContentPane(v); f.pack(); f.setMinimumSize(new Dimension(820, 540)); f.setIconImage(v.icon());
 			f.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-			f.setLocationRelativeTo(null); f.setVisible(true); v.requestFocusInWindow();
+			f.setLocationRelativeTo(null); Swap.arrive(f, v); f.setVisible(true); v.requestFocusInWindow();
 		});
 	}
 	private static void check(Home home) throws IOException {

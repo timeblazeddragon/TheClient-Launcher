@@ -24,6 +24,10 @@ final class Home {
 	int memory;
 	boolean update = true, hide = true;
 	final String feed;
+	/** A newer launcher that was loaded and checked, or null. */
+	volatile Path next;
+	/** Our own version. The tests change it. */
+	static String mine = Main.VERSION;
 	/** Where the launcher looks, for the tests. */
 	static String other;
 
@@ -69,12 +73,13 @@ final class Home {
 		look();
 		return p;
 	}
-	/** Loads a newer launcher too, which starts the next time. */
+	/** Loads a newer launcher too. The window changes to it when nothing else is going on. */
 	private void self(Map<String, Object> v) throws IOException {
 		String name = Tree.text(v, "version"), sum = Tree.text(v, "sha256");
-		if (Main.VERSION.equals("test") || !name.matches("[0-9]+(\\.[0-9]+){1,3}") || !sum.matches("[0-9a-fA-F]{64}") || Pack.NEWEST.compare(name, Main.VERSION) >= 0) return;
+		if (mine.equals("test") || !name.matches("[0-9]+(\\.[0-9]+){1,3}") || !sum.matches("[0-9a-fA-F]{64}") || Pack.NEWEST.compare(name, mine) >= 0) return;
 		var j = new Net.Job(Tree.text(v, "jar"), root.resolve("launcher").resolve("launcher-" + name + ".jar"), sum, Tree.number(v, "size"));
 		if (!Net.fine(j, true)) Net.load(j, new AtomicLong(), new AtomicBoolean());
+		next = root.resolve("launcher").resolve("launcher-" + name + ".jar");
 	}
 	/** Loads versions that are newer than all we have. Returns the newest new one, or empty. */
 	String update() throws IOException {
