@@ -23,7 +23,6 @@ import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import theclient.core.News;
 
 /** The window: pick a portal, press Play. The buttons are where they are in the client. */
 final class View extends JPanel {
@@ -140,7 +139,7 @@ final class View extends JPanel {
 		boolean hand = false; for (Hit t : hits) hand |= t.in(mx, my);
 		setCursor(Cursor.getPredefinedCursor(hand ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
 	}
-	private static String title(String version) { for (News n : News.ALL) if (n.version.equals(version)) return n.title; return "TheClient"; }
+	private String title(String version) { for (Note n : home.news) if (n.version().equals(version)) return n.title(); return "TheClient"; }
 	private void portals(Graphics2D g, int w, int h) {
 		if (home.packs.isEmpty()) { String s = "No version yet. Add one in Settings."; text(g, s, (w - wide(g, s, 16, true)) / 2, h / 2, 16, true, INK); return; }
 		for (int i = 0; i < home.packs.size(); i++) {
@@ -196,10 +195,10 @@ final class View extends JPanel {
 		if (page.equals("News")) {
 			var old = g.getClip(); int top = y + 56, area = ph - 66, at = top - scroll, begin = at;
 			g.clipRect(x, top, pw, area);
-			for (News n : News.ALL) {
-				text(g, n.version + "  " + n.title, x + 22, at + 24, 16, true, STAR); at += 34;
-				for (String[] l : n.lines) {
-					List<String> some = wrap(g, l[1], 13, pw - 70); int lh = 8 + some.size() * 18;
+			for (Note n : home.news) {
+				text(g, n.version() + "  " + n.title(), x + 22, at + 24, 16, true, STAR); at += 34;
+				for (String l : n.lines()) {
+					List<String> some = wrap(g, l, 13, pw - 70); int lh = 8 + some.size() * 18;
 					if (at > top - lh && at < top + area) { plate(g, x + 20, at, pw - 40, lh, CELL); for (int i = 0; i < some.size(); i++) text(g, some.get(i), x + 34, at + 18 + i * 18, 13, false, INK); }
 					at += lh + 4;
 				}

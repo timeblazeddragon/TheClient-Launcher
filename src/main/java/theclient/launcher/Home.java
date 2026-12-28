@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Home {
 	final Path root;
 	List<Pack> packs = List.of();
+	/** What is new, newest first. */
+	volatile List<Note> news;
 	/** The picked version, or empty for always the newest. */
 	String pick = "";
 	int memory;
@@ -39,8 +41,10 @@ final class Home {
 		try (InputStream in = Home.class.getResourceAsStream("/packs/list.txt")) {
 			if (in != null) for (String s : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) if (s.matches("[\\w.+-]+\\.mrpack") && !Files.exists(packs().resolve(s))) try (InputStream one = Home.class.getResourceAsStream("/packs/" + s)) { if (one != null) { Path half = packs().resolve(s + ".part"); Files.copy(one, half, StandardCopyOption.REPLACE_EXISTING); Files.move(half, packs().resolve(s)); } }
 		}
+		news = Note.saved(notes());
 		look();
 	}
+	private Path notes() { return root.resolve("news.json"); }
 	/** A broken file only means that the settings start anew. */
 	private Map<String, Object> read() { try { return Tree.read(Files.readString(file())); } catch (IOException e) { return Map.of(); } }
 	static Path usualFolder() {
@@ -77,6 +81,8 @@ final class Home {
 		if (feed.isEmpty()) return "";
 		String best = "";
 		var list = Tree.read(Net.text(feed));
+		var fresh = Note.read(list);
+		if (!fresh.isEmpty()) { news = Note.with(fresh); try { Note.save(notes(), fresh); } catch (IOException e) { System.err.println("The news were not saved: " + e); } }
 		self(Tree.map(list, "launcher"));
 		for (Object o : Tree.list(list, "versions")) {
 			var v = Tree.map(o); String name = Tree.text(v, "version"), sum = Tree.text(v, "packSha256");
