@@ -64,6 +64,22 @@ class LauncherTest {
 		assertEquals("99.1.0", h.packs.get(0).version());
 		assertEquals("", h.update(), "the second time there is nothing new");
 	}
+	@Test void aNewerLauncherIsReadyOnlyWhenItIsWhole() throws Exception {
+		String was = Home.mine; Home.mine = "1.0.0";
+		try {
+			byte[] jar = zip("a.txt", "new launcher"); files.put("/l.jar", jar);
+			for (String version : new String[] {"1.0.0", "0.9", "99.0.1"}) {
+				Home h = home();
+				files.put("/versions.json", ("{\"versions\":[],\"launcher\":{\"version\":\"" + version + "\",\"jar\":\"https://test/l.jar\",\"sha256\":\"" + sha(jar) + "\",\"size\":" + jar.length + "}}").getBytes(StandardCharsets.UTF_8));
+				h.update();
+				if (version.equals("99.0.1")) assertArrayEquals(jar, Files.readAllBytes(h.next)); else assertNull(h.next, version);
+			}
+			files.put("/versions.json", ("{\"versions\":[],\"launcher\":{\"version\":\"99.0.2\",\"jar\":\"https://test/l.jar\",\"sha256\":\"" + "0".repeat(64) + "\",\"size\":" + jar.length + "}}").getBytes(StandardCharsets.UTF_8));
+			Home h = home();
+			assertThrows(IOException.class, h::update);
+			assertNull(h.next);
+		} finally { Home.mine = was; }
+	}
 	@Test void newsComeWithTheList() throws Exception {
 		Home h = home();
 		int own = h.news.size();
