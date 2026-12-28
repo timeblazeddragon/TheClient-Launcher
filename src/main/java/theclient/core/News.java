@@ -16,6 +16,10 @@ public final class News {
 		this.lines = Collections.unmodifiableList(Arrays.asList(out));
 	}
 	public static final List<News> ALL = Collections.unmodifiableList(Arrays.asList(
+		new News("0.15.10", "Easier to join friends",
+			"ender_pearl", "Joining a friend now also works when one of your routers is strict. You both need this version for it.",
+			"oak_sign", "When joining a friend does not work, the screen says why.",
+			"cherry_log", "The trees in the lobby have bark on every side."),
 		new News("0.15.9", "Dress up, and a tour",
 			"golden_helmet", "Over 50 cosmetics: hats, faces, wings, gloves and trails. Play, walk, fight or make a friend to unlock more. Friends on TheClient see them.",
 			"player_head", "Wear any skin: type a player name, paste a NameMC link, upload your own file, or take one of 100 skins.",
