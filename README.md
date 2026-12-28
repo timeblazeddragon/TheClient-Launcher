@@ -8,6 +8,14 @@ A small launcher that installs and starts [TheClient](https://github.com/timebla
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.
 
+## Updates
+When it opens, the launcher looks on the GitHub page of [TheClient](https://github.com/timeblazeddragon/TheClient) for new versions of the game and of itself.
+
+- A new launcher is a file called `launcher-VERSION.jar`. It is loaded into `%APPDATA%\TheClient\launcher` (Mac: `~/Library/Application Support/TheClient/launcher`) and only used if its checksum is right.
+- The window then changes to the new version by itself, but not while you play, load something or are on another page. If the new one does not open, the old one stays.
+- `TheClient.exe` and the Mac app around it never change by themselves. The jar is not signed on its own.
+- You can switch this off: Settings in the launcher.
+
 ## License
 The launcher is free software under the [GNU GPL, version 3](LICENSE). TheClient itself (the mod), Java and Minecraft are not part of this project. They are downloaded when you use the launcher and have their own licenses.
 
