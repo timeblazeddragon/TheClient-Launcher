@@ -64,6 +64,17 @@ class LauncherTest {
 		assertEquals("99.1.0", h.packs.get(0).version());
 		assertEquals("", h.update(), "the second time there is nothing new");
 	}
+	@Test void newsComeWithTheList() throws Exception {
+		Home h = home();
+		int own = h.news.size();
+		files.put("/versions.json", "{\"versions\":[{\"version\":\"99.1.0\",\"news\":{\"title\":\"Big one\",\"lines\":[\"First \\\"line\\\"\",\"Second\"]}},{\"version\":\"0.15.7\"}]}".getBytes(StandardCharsets.UTF_8));
+		h.update();
+		assertEquals(new Note("99.1.0", "Big one", java.util.List.of("First \"line\"", "Second")), h.news.get(0));
+		assertEquals(own + 1, h.news.size(), "the older news stay");
+		assertEquals(h.news, new Home(dir).news, "they are there without internet too");
+		Files.writeString(dir.resolve("news.json"), "broken");
+		assertEquals(own, new Home(dir).news.size());
+	}
 	@Test void refusesADamagedVersion() throws Exception {
 		Home h = home();
 		int before = h.packs.size();

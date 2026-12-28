@@ -196,7 +196,6 @@ final class Game {
 		out.add(Tree.text(fabric, "mainClass"));
 		words(out, Tree.list(Tree.map(vanilla, "arguments"), "game"), fill);
 		words(out, Tree.list(Tree.map(fabric, "arguments"), "game"), fill);
-		// nobody has shown yet that they own the game
 		return out;
 	}
 	Path log() { return folder().resolve("logs/launcher.txt"); }
