@@ -18,9 +18,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("TheClient")]
 [assembly: AssemblyProduct("TheClient")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
-[assembly: AssemblyInformationalVersion("1.1.0")]
+[assembly: AssemblyVersion("1.1.2.0")]
+[assembly: AssemblyFileVersion("1.1.2.0")]
+[assembly: AssemblyInformationalVersion("1.1.2")]
 
 static class Start {
 	const string PART = "java-runtime-epsilon", LIST = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
