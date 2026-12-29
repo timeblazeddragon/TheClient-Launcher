@@ -16,6 +16,22 @@ public final class News {
 		this.lines = Collections.unmodifiableList(Arrays.asList(out));
 	}
 	public static final List<News> ALL = Collections.unmodifiableList(Arrays.asList(
+		new News("0.18", "Faster players",
+			"netherite_chestplate", "More FPS with many players around, most of all when they wear armor with trims.",
+			"note_block", "The picture no longer waits when a sound starts, so many explosions at once stutter less.",
+			"lodestone", "Waypoints cost less FPS. Their signs hang in the world now, and stay as big as before.",
+			"iron_sword", "The game knows for five seconds that you are in a fight, also when you only got hit or used a crystal.",
+			"water_bucket", "Less work when you walk along flat lakes.",
+			"player_head", "Fixed: 3D skins no longer put blocks of your skin on armor and capes.",
+			"clock", "The new launcher starts the game a little faster, from the second start on."),
+		new News("0.17", "Smoother fights",
+			"end_crystal", "Smoke from crystals needs much less work, and looks the same.",
+			"campfire", "While you fight, chunks away from the fight sleep: torches, campfires and chests there hold still. Players and arrows never do.",
+			"clock", "Work for torches and smoke is spread over several pictures, so there are fewer small stutters.",
+			"armor_stand", "More FPS with many mobs or armor stands: the ones that are not near you move their arms and legs less often.",
+			"comparator", "If your PC runs the game on its weaker graphics chip, a sign in the lobby offers the stronger one.",
+			"echo_shard", "A first playable scene of the story: the echo bridge. In the lobby, open Games.",
+			"spyglass", "The Smart page of the performance settings scrolls, and has a switch for each of these."),
 		new News("0.16", "Golden books and groups",
 			"bell", "The story starts over for everybody: stars, books, shards and great lights are back to zero. Settings and friends stay.",
 			"elytra", "Flying in the lobby: your hotbar slot stays the same, and the camera stays calm when you take off again.",
