@@ -62,11 +62,37 @@ class DesignTest {
 		// the game wants the account: the launcher lets go, and takes it back later
 		alex.pause(); Turn game = new Turn(a); assertTrue(game.take()); alex.resume();
 		until("the game has them", () -> alex.state() == Friends.State.GAME);
+		// what the game writes meanwhile can be read in the launcher, and the launcher does not touch it
+		assertEquals("Robin", alex.rows().get(0).name()); alex.chat(toRobin); until("the old messages stay in sight", () -> alex.lines().size() == 2);
+		String before = Files.readString(a), more = before + theclient.core.Wire.join("line", toRobin, "abc", "" + System.currentTimeMillis(), "1", "Written in the game") + "\n"; Files.writeString(a, more); Files.setLastModifiedTime(a, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 1000));
+		until("the message from the game shows up", () -> alex.lines().size() == 3 && alex.lines().get(2).mine() && alex.lines().get(2).text().equals("Written in the game"));
+		alex.write(toRobin, "not now"); Thread.sleep(1200); assertEquals(more, Files.readString(a), "only the game writes while it runs");
 		robin.write(toAlex, "Are you there?"); Thread.sleep(500); game.release();
-		until("back again, and nothing was lost", () -> alex.state() == Friends.State.ON && alex.lines().stream().anyMatch(l -> l.text().equals("Are you there?")));
+		until("back again, and nothing was lost", () -> alex.state() == Friends.State.ON && alex.lines().stream().anyMatch(l -> l.text().equals("Are you there?")) && alex.lines().stream().anyMatch(l -> l.text().equals("Written in the game")));
 		new Turn(a).want(); until("it steps back for the game", () -> alex.state() == Friends.State.GAME); assertTrue(game.take(), "the lock is free"); game.release();
 		alex.pause();
 		robin.remove(toAlex); until("the friend is gone", () -> robin.rows().isEmpty()); robin.pause();
+	}
+	@Test void groupsAndPictures() throws Exception {
+		Boards b = new Boards(); Path a = account(b, "Ada"), r = account(b, "Rob");
+		Friends ada = new Friends(a, b::one, () -> { }, (k, s) -> { }), rob = new Friends(r, b::one, () -> { }, (k, s) -> { });
+		ada.start(); rob.start(); until("both are there", () -> ada.state() == Friends.State.ON && rob.state() == Friends.State.ON);
+		ada.add("Rob"); until("Rob is asked", () -> !rob.rows().isEmpty()); rob.answer(rob.rows().get(0).id(), true);
+		until("they are friends", () -> ada.rows().stream().anyMatch(x -> x.is() == Mail.Is.FRIEND));
+		String toRob = ada.rows().get(0).id();
+		// the game makes the group, and the launcher shows it
+		var f = Friends.class.getDeclaredField("mail"); f.setAccessible(true); Mail m = (Mail) f.get(ada);
+		ada.run(() -> m.create("Builders", List.of(toRob)));
+		until("both see the group", () -> ada.rows().get(0).group() && rob.rows().stream().anyMatch(Friends.Row::group));
+		String g = ada.rows().get(0).id(); assertEquals(2, ada.rows().get(0).people()); rob.chat(g); ada.chat(g);
+		ada.write(g, "Hello group"); until("Rob reads it with the name", () -> rob.lines().size() == 1 && rob.lines().get(0).from().equals("Ada"));
+		Path shot = dir.resolve("shot.png"); var i = new java.awt.image.BufferedImage(1280, 720, java.awt.image.BufferedImage.TYPE_INT_RGB); var p = i.createGraphics(); p.setColor(java.awt.Color.ORANGE); p.fillRect(100, 100, 500, 300); p.dispose(); javax.imageio.ImageIO.write(i, "png", shot.toFile());
+		ada.share(g, shot); until("the picture arrives", () -> rob.lines().size() == 2 && rob.lines().get(1).picture() != null);
+		assertEquals(1280, theclient.core.Postcard.open(Files.readAllBytes(rob.lines().get(1).picture())).getWidth());
+		// and the same is there while the game has the account
+		rob.pause(); Turn game = new Turn(r); assertTrue(game.take()); rob.resume();
+		until("read from the file", () -> rob.state() == Friends.State.GAME && rob.lines().size() == 2 && rob.lines().get(1).picture() != null && Files.exists(rob.lines().get(1).picture()) && rob.lines().get(0).from().equals("Ada"));
+		game.release(); ada.leave(g); until("left", () -> ada.rows().stream().noneMatch(Friends.Row::group)); ada.pause(); rob.pause();
 	}
 	@Test void stepsBackWhenAnOlderGameWritesTheFile() throws Exception {
 		Boards b = new Boards(); Path a = account(b, "Alex"); Friends f = new Friends(a, b::one, () -> { }, (k, s) -> { }); f.start();
