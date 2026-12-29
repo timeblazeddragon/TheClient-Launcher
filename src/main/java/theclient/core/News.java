@@ -16,6 +16,14 @@ public final class News {
 		this.lines = Collections.unmodifiableList(Arrays.asList(out));
 	}
 	public static final List<News> ALL = Collections.unmodifiableList(Arrays.asList(
+		new News("0.16", "Golden books and groups",
+			"bell", "The story starts over for everybody: stars, books, shards and great lights are back to zero. Settings and friends stay.",
+			"elytra", "Flying in the lobby: your hotbar slot stays the same, and the camera stays calm when you take off again.",
+			"written_book", "The notes of the story are golden books now. They lie in hidden places, and every one gives a clue to the next.",
+			"filled_map", "The map on J looks real, you can zoom into it, and a golden circle shows where the next book may be.",
+			"bundle", "Group chats with up to 12 players, screenshots in the chat, and profile pages of your friends.",
+			"painting", "Pictures open in the whole window.",
+			"ender_pearl", "Closing a window in the lobby leaves you where you were."),
 		new News("0.15.12", "A new look",
 			"lantern", "TheClient has a new logo: a lantern. You see it in the lobby and on the launcher, and the game window has its own.",
 			"feather", "Walking looks smoother: blocks no longer jump while you move.",

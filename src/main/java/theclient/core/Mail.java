@@ -41,11 +41,27 @@ public final class Mail {
 		void changed();
 	}
 	/** How far a friendship is. */
-	public enum Is { ASKS, ASKED, FRIEND, OVER }
+	public enum Is { ASKS, ASKED, FRIEND, OVER, /** Nobody the player knows, only somebody in the same group. */ MEMBER }
 	/** One message, sent or received. */
 	public static final class Line {
 		public final String id, text; public final long time; public final boolean mine;
-		Line(String id, long time, boolean mine, String text) { this.id = id; this.time = time; this.mine = mine; this.text = text; }
+		/** Who wrote this in a group. Empty for the player, and between two friends. */
+		public final String from;
+		/** Whether this is a picture. {@link Mail#picture} knows where it lies. */
+		public final boolean picture;
+		Line(String id, long time, boolean mine, String text, String from, boolean picture) { this.id = id; this.time = time; this.mine = mine; this.text = text; this.from = from; this.picture = picture; }
+	}
+	/** Several players who write to each other. Every one of them sends their messages to all the others themselves. */
+	public static final class Group {
+		public final String id; public String title = "";
+		/** Who made it and may change it. Empty for the player. */
+		final String owner; long version;
+		/** Everybody but the player, with their names. */
+		final Map<String, String> members = new LinkedHashMap<>();
+		final List<Line> lines = new ArrayList<>(); int unread;
+		Group(String id, String owner) { this.id = id; this.owner = owner; }
+		public boolean mine() { return owner.isEmpty(); }
+		public Map<String, String> members() { return new LinkedHashMap<>(members); }
 	}
 	/** A public place where sealed notes can lie for some days. */
 	public interface Board {
@@ -87,6 +103,8 @@ public final class Mail {
 		/** Words for the next note, and until when each is good. */
 		final List<String> next = new ArrayList<>(); final List<Long> until = new ArrayList<>();
 		final Set<String> got = new TreeSet<>();
+		/** What this one has not confirmed yet of the groups: "g/group" for who is in it, "m/group/message" for a message. */
+		final Map<String, Long> owed = new LinkedHashMap<>();
 		long gotAt, last; int unread; Wire2 wire;
 	}
 	private final Map<String, Friend> all = new LinkedHashMap<>();
@@ -97,6 +115,7 @@ public final class Mail {
 	public Mail(Home home, Board board, Path file) throws IOException, GeneralSecurityException {
 		this.home = home; this.board = board; this.file = file;
 		if (Files.exists(file)) load();
+		if (box != null) loadGroups();
 		if (box == null) { KeyPair k = Seal.box(); box = k.getPrivate(); open = k.getPublic().getEncoded(); dirty = true; write(); }
 	}
 	private long now() { return System.currentTimeMillis(); }
@@ -178,7 +197,7 @@ public final class Mail {
 			all.put(f.id, f);
 		}
 		// the first time nobody is taken away, because the list here may only be younger
-		for (Friend f : new ArrayList<>(all.values())) if (f.is == Is.FRIEND && !there.contains(f.id)) { if (first) more = true; else if (f.since < time) { if (f.wire != null) f.wire.close(); all.remove(f.id); } }
+		for (Friend f : new ArrayList<>(all.values())) if (f.is == Is.FRIEND && !there.contains(f.id)) { if (first) more = true; else if (f.since < time) { if (f.wire != null) f.wire.close(); forget(f); } }
 		roster = time; if (more) rosterNew = true;
 		now(true);
 	}
@@ -243,7 +262,7 @@ public final class Mail {
 		Friend f = all.get(Seal.player(code));
 		if (f != null && f.is == Is.FRIEND) return "You are friends already.";
 		if (f != null && f.is == Is.ASKS) { answer(f.id, true); return ""; }
-		if (all.size() >= MANY) return "Your friends list is full.";
+		if (friends() >= MANY) return "Your friends list is full.";
 		if (f == null || f.is == Is.OVER) all.put(Seal.player(code), f = new Friend(code));
 		f.is = Is.ASKED; f.asked = 0;
 		now(true);
@@ -260,8 +279,8 @@ public final class Mail {
 	private void begin(Friend f) { f.is = Is.FRIEND; f.since = now(); rosterNew = true; }
 	private void end(Friend f, String word) {
 		if (f.is == Is.FRIEND) rosterNew = true;
-		f.is = Is.OVER; f.lines.clear(); f.waiting.clear(); f.next.clear(); f.until.clear(); f.got.clear(); f.unread = 0;
-		if (f.pair == null) all.remove(f.id); else put(f, word, Long.MAX_VALUE);
+		f.is = Is.OVER; drop(f); f.lines.clear(); f.waiting.clear(); f.next.clear(); f.until.clear(); f.got.clear(); f.unread = 0;
+		if (f.pair == null) forget(f); else put(f, word, Long.MAX_VALUE);
 	}
 	private void now(boolean roster) { dirty = true; if (roster) home.changed(); tick(); }
 	private void pair(Friend f) {
@@ -270,22 +289,198 @@ public final class Mail {
 	}
 	// ---------- messages ----------
 
-	public List<Line> lines(String id) { Friend f = all.get(id); return f == null ? new ArrayList<>() : f.lines; }
-	/** How many messages this friend has not confirmed yet. */
-	public int waiting(String id) { Friend f = all.get(id); return f == null ? 0 : f.waiting.size(); }
-	public int unread(String id) { Friend f = all.get(id); return f == null ? 0 : f.unread; }
-	public void read(String id) { Friend f = all.get(id); if (f != null && f.unread != 0) { f.unread = 0; dirty = true; } }
-	/** Writes to a friend. The message is kept until they have confirmed it. Null when too many are waiting. */
-	public Line write(String id, String text) {
-		Friend f = all.get(id);
-		if (f == null || f.is != Is.FRIEND || f.waiting.size() >= WAITING) return null;
-		Line l = new Line(Seal.text(Seal.random(9)), now(), true, text);
-		keep(f, l);
-		f.waiting.put(l.id, 0L);
+	/** The messages of a friend or a group. */
+	public List<Line> lines(String id) { Group g = groups.get(id); Friend f = all.get(id); return g != null ? g.lines : f == null ? new ArrayList<>() : f.lines; }
+	/** How many messages this friend has not confirmed yet. In a group these are the ones that nobody has. */
+	public int waiting(String id) {
+		Group g = groups.get(id); Friend f = all.get(id);
+		if (g == null) return f == null ? 0 : f.waiting.size();
+		int n = 0;
+		for (Line l : g.lines) if (l.mine && !g.members.isEmpty()) { boolean all = true; for (String m : g.members.keySet()) { Friend p = this.all.get(m); if (p == null || !p.owed.containsKey("m/" + id + "/" + l.id)) { all = false; break; } } if (all) n++; }
+		return n;
+	}
+	public int unread(String id) { Group g = groups.get(id); Friend f = all.get(id); return g != null ? g.unread : f == null ? 0 : f.unread; }
+	public void read(String id) { Group g = groups.get(id); Friend f = all.get(id); if (g != null && g.unread != 0) { g.unread = 0; dirty = true; } else if (f != null && f.unread != 0) { f.unread = 0; dirty = true; } }
+	/** Writes to a friend or a group. The message is kept until they have confirmed it. Null when too many are waiting. */
+	public Line write(String id, String text) { return write(id, text, null); }
+	/** Sends a picture that {@link Postcard} has made. */
+	public Line send(String id, byte[] picture) { return Postcard.looks(picture) ? write(id, "Picture", picture) : null; }
+	private Line write(String id, String text, byte[] picture) {
+		Friend f = all.get(id); Group g = groups.get(id);
+		if (g == null && (f == null || f.is != Is.FRIEND) || waiting(id) >= WAITING) return null;
+		Line l = new Line(Seal.text(Seal.random(9)), now(), true, text, "", picture != null);
+		if (picture != null && !save(id, l, picture)) return null;
+		if (g != null) { keep(id, g.lines, l); for (String m : g.members.keySet()) { Friend p = all.get(m); if (p != null) p.owed.put("m/" + id + "/" + l.id, 0L); } }
+		else { keep(id, f.lines, l); f.waiting.put(l.id, 0L); }
 		tick();
 		return l;
 	}
-	private void keep(Friend f, Line l) { f.lines.add(l); if (f.lines.size() > KEEP + WAITING) f.lines.remove(0); dirty = true; }
+	private void keep(String chat, List<Line> to, Line l) { to.add(l); if (to.size() > KEEP + WAITING) lost(chat, to.remove(0)); dirty = true; }
+
+	// ---------- pictures ----------
+
+	/** Where a picture of a chat lies. The name never comes from somebody else. */
+	public Path picture(String chat, Line l) { return pictures().resolve(java.util.UUID.nameUUIDFromBytes(((l.mine ? "me" : l.from.isEmpty() ? chat : l.from) + "/" + l.id).getBytes(StandardCharsets.UTF_8)) + ".jpg"); }
+	private Path pictures() { return file.resolveSibling(file.getFileName() + ".pictures"); }
+	private boolean save(String chat, Line l, byte[] b) { try { Files.createDirectories(pictures()); Files.write(picture(chat, l), b); return true; } catch (IOException e) { home.trouble("The picture could not be saved."); return false; } }
+	private void lost(String chat, Line l) { if (l.picture) try { Files.deleteIfExists(picture(chat, l)); } catch (IOException e) { /* it only takes a little room */ } }
+	private void drop(Friend f) { for (Line l : f.lines) lost(f.id, l); }
+	/** Puts a message into the words of a note. Null when its picture is gone. */
+	private String words(String chat, String group, Line l) {
+		String what = l.text;
+		if (l.picture) try { what = Seal.text(Files.readAllBytes(picture(chat, l))); } catch (IOException e) { return null; }
+		return group.isEmpty() ? Wire.join(l.picture ? "pic" : "msg", l.id, "" + l.time, what) : Wire.join(l.picture ? "gp" : "gm", group, l.id, "" + l.time, what);
+	}
+	/** A message that has just come in, or null when there is something wrong with it. */
+	private Line arrived(String chat, String from, String id, String time, String what, boolean picture) {
+		try {
+			Line l = new Line(id, Math.min(Long.parseLong(time), now()), false, picture ? "Picture" : Wire.clean(what, Wire.TEXT), from, picture);
+			if (!picture) return l;
+			byte[] b = Seal.bytes(what);
+			return Postcard.looks(b) && save(chat, l, b) ? l : null;
+		} catch (IllegalArgumentException e) { return null; }
+	}
+
+	// ---------- groups ----------
+
+	/** So many players fit into a group, with the one who made it. */
+	public static final int CROWD = 12;
+	private static final int GROUPS = 50;
+	private final Map<String, Group> groups = new LinkedHashMap<>();
+	/** Groups the player has left, and when. */
+	private final Map<String, Long> left = new HashMap<>();
+	/** Messages of groups that this player has not heard about yet, because notes can overtake each other. */
+	private final List<String[]> early = new ArrayList<>();
+	public List<Group> groups() { return new ArrayList<>(groups.values()); }
+	public Group group(String id) { return groups.get(id); }
+	private int friends() { int n = 0; for (Friend f : all.values()) if (f.is != Is.MEMBER) n++; return n; }
+	private boolean grouped(Friend f) { for (Group g : groups.values()) if (g.members.containsKey(f.id)) return true; return false; }
+	/** Makes a group with these friends. Returns its id, or null when there is no room for another one. */
+	public String create(String title, List<String> friends) {
+		if (groups.size() >= GROUPS) return null;
+		Group g = new Group(Seal.text(Seal.random(12)), "");
+		groups.put(g.id, g);
+		change(g.id, title, friends);
+		return g.id;
+	}
+	/** Another name, or other people. Only whoever made the group can do that. */
+	public boolean change(String id, String title, List<String> people) {
+		Group g = groups.get(id);
+		if (g == null || !g.mine()) return false;
+		Map<String, String> next = new LinkedHashMap<>();
+		for (String p : people) { Friend f = all.get(p); if (f != null && f.key != null && (f.is == Is.FRIEND || g.members.containsKey(p)) && next.size() < CROWD - 1) next.put(p, name(p)); }
+		Set<String> tell = new TreeSet<>(g.members.keySet()); tell.addAll(next.keySet());
+		title = Wire.clean(title, 30);
+		if (!title.isEmpty()) g.title = title; else if (g.title.isEmpty()) g.title = "Group";
+		g.members.clear(); g.members.putAll(next);
+		g.version = Math.max(now(), g.version + 1);
+		for (String p : tell) all.get(p).owed.put("g/" + id, 0L);
+		now(true);
+		return true;
+	}
+	public void leave(String id) {
+		Group g = groups.remove(id);
+		if (g == null) return;
+		left.put(id, Math.max(now(), g.version));
+		for (Line l : g.lines) lost(id, l);
+		for (String p : g.members.keySet()) { Friend f = all.get(p); if (f != null) put(f, Wire.join("gleave", id), Long.MAX_VALUE); }
+		now(true);
+	}
+	/** Takes somebody off the list. Whoever is in a group with the player stays as a member of it. */
+	private void forget(Friend f) {
+		all.remove(f.id);
+		if (!grouped(f) || f.key == null) return;
+		Friend m = new Friend(f.code);
+		m.name = f.name; m.face = f.face; m.key = f.key; m.is = Is.MEMBER; m.got.addAll(f.got); pair(m);
+		for (String s : f.owed.keySet()) m.owed.put(s, 0L);
+		all.put(m.id, m);
+	}
+	/** The words for something a member has not confirmed, or null when it does not matter any more. */
+	private String owed(Friend f, String what) {
+		String[] p = what.split("/");
+		Group g = groups.get(p[1]);
+		if (g == null) return null;
+		boolean in = g.members.containsKey(f.id);
+		if (p[0].equals("m")) { if (in) for (Line l : g.lines) if (l.id.equals(p[2])) return words(g.id, g.id, l); return null; }
+		List<String> w = new ArrayList<>(Arrays.asList("group", g.id, "" + g.version, g.title));
+		// somebody who was taken out does not learn who is still there
+		if (in) { w.addAll(Arrays.asList(Seal.text(open), name, face)); for (String id : g.members.keySet()) { Friend m = all.get(id); if (m != null && m.key != null) w.addAll(Arrays.asList(Seal.text(m.key), m.name, m.face)); } }
+		return Wire.join(w.toArray(new String[0]));
+	}
+	private void got(Friend f, String what) { if (f.got.isEmpty()) f.gotAt = now(); f.got.add(what); dirty = true; }
+	/** Everything about groups that a friend or a member says. */
+	private void group(Friend f, String[] w) {
+		if (w.length < 2 || !w[1].matches("[A-Za-z0-9_-]{16}")) return;
+		Group g = groups.get(w[1]);
+		if (w[0].equals("gleave")) {
+			if (g == null || !g.members.containsKey(f.id)) return;
+			String who = g.members.remove(f.id);
+			f.owed.keySet().removeIf(s -> s.contains("/" + g.id));
+			if (g.mine()) change(g.id, "", new ArrayList<>(g.members.keySet())); else now(true);
+			home.said(f.id, new String[] {"gleft", g.id, who});
+			return;
+		}
+		if (w[0].equals("group")) { members(f, g, w); return; }
+		if (w.length != 5 || !w[2].matches("[A-Za-z0-9_-]{1,20}")) return;
+		if (g == null || !g.members.containsKey(f.id)) {
+			if (left.containsKey(w[1])) { got(f, "m/" + w[1] + "/" + w[2]); return; }
+			if (early.size() >= 40) early.remove(0);
+			String[] later = Arrays.copyOf(w, 6); later[5] = f.id; early.add(later);
+			return;
+		}
+		got(f, "m/" + g.id + "/" + w[2]);
+		for (Line l : g.lines) if (l.from.equals(f.id) && l.id.equals(w[2])) return;
+		Line l = arrived(g.id, f.id, w[2], w[3], w[4], w[0].equals("gp"));
+		if (l == null) return;
+		keep(g.id, g.lines, l); g.unread++;
+		home.said(f.id, new String[] {"gm", g.id, "" + l.time, l.text, g.members.get(f.id), l.picture ? l.id : ""});
+	}
+	/** Who is in a group, as the one who made it says. */
+	private void members(Friend f, Group g, String[] w) {
+		if (w.length < 4 || (w.length - 4) % 3 != 0 || w.length > 4 + 3 * CROWD || !w[2].matches("\\d{1,15}")) return;
+		// only friends can put somebody into a group, and only its maker can change it
+		if (g == null ? f.is != Is.FRIEND : !g.owner.equals(f.id)) return;
+		long version = Long.parseLong(w[2]);
+		got(f, "g/" + w[1]);
+		if (g != null && version <= g.version || left.getOrDefault(w[1], 0L) >= version) return;
+		boolean me = false;
+		Map<String, String> people = new LinkedHashMap<>();
+		List<Friend> fresh = new ArrayList<>();
+		for (int i = 4; i < w.length; i += 3) {
+			byte[] key = Seal.bytes(w[i]);
+			if (Arrays.equals(key, open)) { me = true; continue; }
+			String n = proper(w[i + 1]);
+			if (key.length != Seal.KEY || n.isEmpty()) continue;
+			String code = Seal.code(key), id = Seal.player(code);
+			Friend m = all.get(id);
+			if (m == null) { m = new Friend(code); m.name = n; m.face = w[i + 2]; m.is = Is.MEMBER; }
+			if (m.key == null) { m.key = key; pair(m); }
+			if (m.pair == null) continue;
+			people.put(id, m.is == Is.FRIEND && !m.name.isEmpty() ? m.name : n);
+			fresh.add(m);
+		}
+		if (!me || !people.containsKey(f.id)) {
+			if (g != null) { groups.remove(g.id); for (Line l : g.lines) lost(g.id, l); now(true); home.said(f.id, new String[] {"gout", g.id, g.title}); }
+			return;
+		}
+		boolean first = g == null;
+		if (first) { if (groups.size() >= GROUPS) return; g = new Group(w[1], f.id); groups.put(g.id, g); left.remove(g.id); }
+		for (Friend m : fresh) all.putIfAbsent(m.id, m);
+		g.version = version; g.title = Wire.clean(w[3], 30); g.members.clear(); g.members.putAll(people);
+		now(true);
+		if (first) home.said(f.id, new String[] {"group", g.id, g.title});
+		for (String[] e : new ArrayList<>(early)) if (e[1].equals(g.id)) { early.remove(e); Friend m = all.get(e[5]); if (m != null) group(m, Arrays.copyOf(e, 5)); }
+	}
+
+	// ---------- profiles ----------
+
+	/** What friends have said about themselves last. */
+	private final Map<String, String[]> profiles = new HashMap<>();
+	/** The words after "profile", or null. */
+	public String[] profile(String id) { return friend(id) ? profiles.get(id) : null; }
+
+	// ---------- short words ----------
+
 	/** Says something that only matters now. */
 	public void say(String id, String... words) { Friend f = all.get(id); if (f == null || f.is != Is.FRIEND) return; put(f, Wire.join(words), now() + FRESH / 3); tick(); }
 	/** Says the same to all friends. */
@@ -306,7 +501,15 @@ public final class Mail {
 				// a note goes out again before the board forgets it
 				if (sent == null || sent != 0 && now - sent < KEPT) continue;
 				f.waiting.put(l.id, now); dirty = true;
-				put(f, Wire.join("msg", l.id, "" + l.time, l.text), Long.MAX_VALUE);
+				String s = words(f.id, "", l);
+				if (s == null) f.waiting.remove(l.id); else put(f, s, Long.MAX_VALUE);
+			}
+			if (f.is != Is.OVER) for (String s : new ArrayList<>(f.owed.keySet())) {
+				long sent = f.owed.get(s);
+				if (sent != 0 && now - sent < KEPT) continue;
+				dirty = true;
+				String say = owed(f, s);
+				if (say == null) f.owed.remove(s); else { f.owed.put(s, now); put(f, say, Long.MAX_VALUE); }
 			}
 			boolean ack = !f.got.isEmpty() && (!f.next.isEmpty() || f.wire != null || now - f.gotAt > 3000);
 			// quick words are collected into one note
@@ -314,8 +517,9 @@ public final class Mail {
 			if (f.wire == null && !board.ready()) continue;
 			if (ack) { put(f, Wire.join("ack", String.join(" ", f.got)), Long.MAX_VALUE); f.got.clear(); }
 			flush(f, now);
-			if (f.is == Is.OVER) { if (f.wire != null) f.wire.close(); all.remove(f.id); dirty = true; }
+			if (f.is == Is.OVER) { if (f.wire != null) f.wire.close(); forget(f); dirty = true; }
 		}
+		all.values().removeIf(f -> f.is == Is.MEMBER && !grouped(f) && f.next.isEmpty() && f.got.isEmpty());
 		seen.values().removeIf(t -> t < now - 8 * 24 * HOUR);
 		while (parts.size() > 40) parts.remove(parts.keySet().iterator().next());
 		listen();
@@ -329,10 +533,11 @@ public final class Mail {
 		catch (GeneralSecurityException e) { f.key = null; f.pair = null; }
 	}
 	private void flush(Friend f, long now) {
-		int kind = f.until.contains(Long.MAX_VALUE) ? Nostr.NOTE : Nostr.WORD;
-		String text = String.join("\n", f.next);
-		List<String> words = new ArrayList<>(f.next);
-		f.next.clear(); f.until.clear(); f.last = now;
+		// a picture fills a note on its own, and what does not fit goes with the next one
+		List<String> words = new ArrayList<>(); int size = 0, kind = Nostr.WORD;
+		while (!f.next.isEmpty() && (words.isEmpty() || size + f.next.get(0).length() < 30_000)) { size += f.next.get(0).length(); words.add(f.next.remove(0)); if (f.until.remove(0) == Long.MAX_VALUE) kind = Nostr.NOTE; }
+		String text = String.join("\n", words);
+		f.last = now;
 		byte[] small = Seal.small(text), id = Seal.random(8);
 		if (f.wire != null) { f.wire.out.add(f.pair.close(piece(id, now, 0, 1, small, 0, small.length))); return; }
 		int n = (small.length + PIECE - 1) / PIECE;
@@ -354,8 +559,10 @@ public final class Mail {
 		if (words.isEmpty()) f.asked = 0;
 		for (String s : words) {
 			String[] w = Wire.split(s);
-			if (w[0].equals("msg") && f.waiting.containsKey(w[1])) f.waiting.put(w[1], 0L);
-			if (w[0].equals("yes")) put(f, s, Long.MAX_VALUE);
+			if ((w[0].equals("msg") || w[0].equals("pic")) && f.waiting.containsKey(w[1])) f.waiting.put(w[1], 0L);
+			String key = w[0].equals("group") ? "g/" + w[1] : w[0].equals("gm") || w[0].equals("gp") ? "m/" + w[1] + "/" + w[2] : "";
+			if (f.owed.containsKey(key)) f.owed.put(key, 0L);
+			if (w[0].equals("yes") || w[0].equals("gleave")) put(f, s, Long.MAX_VALUE);
 			if (w[0].equals("ack")) { f.got.addAll(Arrays.asList(w[1].split(" "))); f.gotAt = now(); }
 		}
 		dirty = true;
@@ -448,37 +655,42 @@ public final class Mail {
 	private void words(Friend f, String[] w, long age) {
 		String id = f.id;
 		if (w[0].equals("ask") && w.length == 3) {
-			if (all.get(id) == f && f.is != Is.OVER) { who(f, w); if (f.is != Is.ASKS) { if (f.is != Is.FRIEND) begin(f); put(f, Wire.join("yes", name, face), Long.MAX_VALUE); now(true); } return; }
-			if (people(Is.ASKS).size() >= 50 || all.size() >= MANY || proper(w[1]).isEmpty()) return;
-			f.is = Is.ASKS; all.put(id, f); who(f, w); now(true);
+			if (all.get(id) == f && f.is != Is.OVER && f.is != Is.MEMBER) { who(f, w); if (f.is != Is.ASKS) { if (f.is != Is.FRIEND) begin(f); put(f, Wire.join("yes", name, face), Long.MAX_VALUE); now(true); } return; }
+			if (people(Is.ASKS).size() >= 50 || friends() >= MANY || proper(w[1]).isEmpty()) return;
+			f.is = Is.ASKS; f.came = now(); all.put(id, f); who(f, w); now(true);
 			home.said(id, new String[] {"ask", f.name});
 			return;
 		}
 		if (all.get(id) != f || f.is == Is.OVER) return;
+		if (w[0].equals("ack") && w.length == 2) { for (String s : w[1].split(" ")) { f.waiting.remove(s); f.owed.remove(s); } dirty = true; return; }
+		if (w[0].equals("group") || w[0].equals("gm") || w[0].equals("gp") || w[0].equals("gleave")) { if (f.is == Is.FRIEND || grouped(f)) group(f, w); return; }
+		if (f.is == Is.MEMBER) return;
 		if (w[0].equals("gone") || w[0].equals("no")) {
 			// from an earlier friendship
 			if (f.is == Is.FRIEND && now() - age < f.since - FRESH) return;
 			if (f.is == Is.FRIEND) rosterNew = true;
-			if (f.is == Is.FRIEND == w[0].equals("gone") || f.is == Is.ASKS) { if (f.wire != null) f.wire.close(); all.remove(id); now(true); home.said(id, w); }
+			if (f.is == Is.FRIEND == w[0].equals("gone") || f.is == Is.ASKS) { if (f.wire != null) f.wire.close(); drop(f); forget(f); now(true); home.said(id, w); }
 			return;
 		}
 		if (f.is == Is.ASKS) return;
 		// whoever writes to me has said yes
 		if (f.is == Is.ASKED) { begin(f); now(true); home.said(id, new String[] {"yes"}); }
 		if ((w[0].equals("yes") || w[0].equals("here")) && w.length >= 3) { who(f, w); if (w[0].equals("yes")) return; }
-		if (w[0].equals("msg") && w.length == 4 && w[1].length() <= 20 && !w[1].contains(" ")) {
-			if (f.got.isEmpty()) f.gotAt = now();
-			f.got.add(w[1]); dirty = true;
+		if ((w[0].equals("msg") || w[0].equals("pic")) && w.length == 4 && w[1].length() <= 20 && !w[1].contains(" ")) {
+			got(f, w[1]);
 			for (Line l : f.lines) if (!l.mine && l.id.equals(w[1])) return;
-			long time;
-			try { time = Long.parseLong(w[2]); } catch (NumberFormatException e) { return; }
-			Line l = new Line(w[1], Math.min(time, now()), false, Wire.clean(w[3], Wire.TEXT));
-			keep(f, l);
+			Line l = arrived(id, "", w[1], w[2], w[3], w[0].equals("pic"));
+			if (l == null) return;
+			keep(id, f.lines, l);
 			f.unread++;
-			home.said(id, new String[] {"msg", "" + l.time, l.text});
-		} else if (w[0].equals("ack") && w.length == 2) { for (String s : w[1].split(" ")) f.waiting.remove(s); dirty = true; }
+			home.said(id, l.picture ? new String[] {"pic", "" + l.time, l.id} : new String[] {"msg", "" + l.time, l.text});
+		} else if (w[0].equals("profile") && w.length > 1 && w.length < 30) {
+			String[] p = Arrays.copyOfRange(w, 1, w.length);
+			for (int i = 0; i < p.length; i++) p[i] = Wire.clean(p[i], 200);
+			profiles.put(id, p); dirty = true; home.said(id, w);
+		}
 		// everything else only counts while it is new
-		else if (!w[0].equals("msg") && !w[0].equals("ack") && age < (w[0].equals("invite") ? 15 * FRESH : 5 * FRESH)) home.said(id, w);
+		else if (!w[0].equals("msg") && !w[0].equals("pic") && !w[0].equals("ack") && age < (w[0].equals("invite") ? 15 * FRESH : 5 * FRESH)) home.said(id, w);
 	}
 
 	// ---------- the straight way ----------
@@ -497,7 +709,7 @@ public final class Mail {
 				try { DataInputStream i = new DataInputStream(s.getInputStream()); for (;;) { int n = i.readInt(); if (n < 1 || n > 2 * MOST) break; byte[] b = new byte[n]; i.readFully(b); home.run(() -> { byte[] p = f.wire == this && f.pair != null ? f.pair.open(b) : null; if (p != null) { piece(f, p); tick(); } }); } }
 				catch (IOException e) { /* they went away */ }
 				Direct.shut(s); out.add(new byte[0]);
-				home.run(() -> { if (f.wire != this) return; f.wire = null; for (Map.Entry<String, Long> e : f.waiting.entrySet()) if (now() - e.getValue() < 2 * FRESH) e.setValue(0L); dirty = true; });
+				home.run(() -> { if (f.wire != this) return; f.wire = null; for (Map.Entry<String, Long> e : f.waiting.entrySet()) if (now() - e.getValue() < 2 * FRESH) e.setValue(0L); for (Map.Entry<String, Long> e : f.owed.entrySet()) if (now() - e.getValue() < 2 * FRESH) e.setValue(0L); dirty = true; });
 			}, "TheClient wire");
 			w.setDaemon(true); r.setDaemon(true); w.start(); r.start();
 		}
@@ -530,12 +742,56 @@ public final class Mail {
 					all.put(f.id, f);
 					break;
 				}
-				case "line": all.get(w[1]).lines.add(new Line(w[2], Long.parseLong(w[3]), w[4].equals("1"), w[5])); break;
+				case "line": all.get(w[1]).lines.add(new Line(w[2], Long.parseLong(w[3]), w[4].equals("1"), w[5], "", w.length > 6)); break;
 				case "wait": all.get(w[1]).waiting.put(w[2], Long.parseLong(w[3])); break;
 				default:
 			}
 		} catch (GeneralSecurityException | RuntimeException e) { /* one broken line is not worth the others */ }
 		for (Friend f : all.values()) pair(f);
+	}
+	/** Groups have a file of their own, so that an older version of the game or the launcher does not throw them away. */
+	private Path groupFile() { return file.resolveSibling(file.getFileName() + ".groups"); }
+	private void loadGroups() throws IOException {
+		if (!Files.exists(groupFile())) return;
+		boolean me = false;
+		for (String s : Files.readAllLines(groupFile(), StandardCharsets.UTF_8)) try {
+			String[] w = Wire.split(s);
+			// the groups of another account
+			if (w[0].equals("me")) me = w[1].equals(code());
+			if (!me) continue;
+			switch (w[0]) {
+				case "member": { Friend f = new Friend(w[1]); f.name = w[2]; f.face = w[3]; f.key = Seal.bytes(w[4]); f.is = Is.MEMBER; pair(f); all.putIfAbsent(f.id, f); break; }
+				case "group": { Group g = new Group(w[1], w[2]); g.title = w[3]; g.version = Long.parseLong(w[4]); g.unread = Integer.parseInt(w[5]); groups.put(g.id, g); break; }
+				case "in": groups.get(w[1]).members.put(w[2], w[3]); break;
+				case "line": groups.get(w[1]).lines.add(new Line(w[2], Long.parseLong(w[3]), w[4].equals("1"), w[5], w[6], w[7].equals("1"))); break;
+				case "owe": all.get(w[1]).owed.put(w[2], Long.parseLong(w[3])); break;
+				case "left": left.put(w[1], Long.parseLong(w[2])); break;
+				case "profile": profiles.put(w[1], Arrays.copyOfRange(w, 2, w.length)); break;
+				default:
+			}
+		} catch (RuntimeException e) { /* one broken line is not worth the others */ }
+	}
+	private void writeGroups() throws IOException {
+		if (groups.isEmpty() && left.isEmpty() && profiles.isEmpty() && !Files.exists(groupFile())) return;
+		List<String> out = new ArrayList<>();
+		out.add(Wire.join("me", code()));
+		for (Friend f : all.values()) if (f.is == Is.MEMBER && f.key != null) out.add(Wire.join("member", f.code, f.name, f.face, Seal.text(f.key)));
+		for (Group g : groups.values()) {
+			out.add(Wire.join("group", g.id, g.owner, g.title, "" + g.version, "" + g.unread));
+			for (Map.Entry<String, String> m : g.members.entrySet()) out.add(Wire.join("in", g.id, m.getKey(), m.getValue()));
+			for (Line l : g.lines) out.add(Wire.join("line", g.id, l.id, "" + l.time, l.mine ? "1" : "", l.text, l.from, l.picture ? "1" : ""));
+		}
+		for (Friend f : all.values()) if (f.is != Is.OVER) for (Map.Entry<String, Long> e : f.owed.entrySet()) out.add(Wire.join("owe", f.id, e.getKey(), "" + e.getValue()));
+		for (Map.Entry<String, Long> e : left.entrySet()) out.add(Wire.join("left", e.getKey(), "" + e.getValue()));
+		for (Map.Entry<String, String[]> e : profiles.entrySet()) if (friend(e.getKey())) out.add(Wire.join("profile", e.getKey()) + "\t" + Wire.join(e.getValue()));
+		put(groupFile(), out);
+	}
+	private static void put(Path to, List<String> out) throws IOException {
+		Path tmp = to.resolveSibling(to.getFileName() + ".tmp");
+		Files.createDirectories(to.toAbsolutePath().getParent());
+		Files.write(tmp, out, StandardCharsets.UTF_8);
+		own(tmp);
+		Files.move(tmp, to, StandardCopyOption.REPLACE_EXISTING);
 	}
 	private long saved;
 	private void save() { if (dirty && System.currentTimeMillis() - saved > 3000) write(); }
@@ -549,17 +805,14 @@ public final class Mail {
 		for (Map.Entry<String, Long> e : seen.entrySet()) out.add(Wire.join("seen", e.getKey(), "" + e.getValue()));
 		for (Map.Entry<String, Friend> e : all.entrySet()) {
 			String id = e.getKey(); Friend f = e.getValue();
-			if (f.is == Is.OVER) continue;
+			if (f.is == Is.OVER || f.is == Is.MEMBER) continue;
 			out.add(Wire.join("friend", f.code, f.is.name(), f.name, f.face, "" + f.unread, "" + f.asked, f.key == null ? "" : Seal.text(f.key), "" + f.since));
-			for (Line l : f.lines) out.add(Wire.join("line", id, l.id, "" + l.time, l.mine ? "1" : "", l.text));
+			for (Line l : f.lines) { String s = Wire.join("line", id, l.id, "" + l.time, l.mine ? "1" : "", l.text); out.add(l.picture ? s + "\tpicture" : s); }
 			for (Map.Entry<String, Long> w : f.waiting.entrySet()) out.add(Wire.join("wait", id, w.getKey(), "" + w.getValue()));
 		}
 		try {
-			Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-			Files.createDirectories(file.toAbsolutePath().getParent());
-			Files.write(tmp, out, StandardCharsets.UTF_8);
-			own(tmp);
-			Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+			writeGroups();
+			put(file, out);
 			dirty = false;
 		} catch (IOException e) { /* tried again */ }
 		saved = System.currentTimeMillis();
@@ -571,7 +824,7 @@ public final class Mail {
 	public void close() {
 		if (over) return;
 		// the last words do not wait for their turn
-		for (Friend f : new ArrayList<>(all.values())) if (!f.next.isEmpty() && f.pair != null && (f.wire != null || board.ready())) flush(f, now());
+		for (Friend f : new ArrayList<>(all.values())) if (f.pair != null && (f.wire != null || board.ready())) for (int i = 0; i < 10 && !f.next.isEmpty(); i++) flush(f, now());
 		dirty = true; write();
 		over = true;
 		board.close();
