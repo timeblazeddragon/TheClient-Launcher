@@ -30,6 +30,8 @@ final class Game {
 	final Progress progress;
 	/** Files already here are read again, for "Repair". */
 	boolean careful;
+	/** Starts without the mods that the player has added. */
+	boolean plain;
 	private Map<String, Object> vanilla, fabric;
 	private Path java;
 	private List<Path> mods = List.of();
@@ -157,10 +159,10 @@ final class Game {
 
 	// ---------- starting ----------
 
-	/** How the game's memory is used. The same choice as in the installer. */
+	/** How the game's memory is used, in megabytes. Java takes what it needs and gives the rest back, and the system's own memory keeps less leftovers than the one that comes with the game. */
 	static List<String> speed(int memory, int cores) {
-		List<String> out = new ArrayList<>(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-Xmx" + memory + "G", "-XX:+UnlockExperimentalVMOptions"));
-		if (cores >= 12 && memory >= 6) out.add("-XX:+UseZGC"); else out.addAll(List.of("-XX:+UseG1GC", "-XX:MaxGCPauseMillis=40", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=15"));
+		List<String> out = new ArrayList<>(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-Xms256M", "-Xmx" + memory + "M", "-XX:+UnlockExperimentalVMOptions", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25", "-Dorg.lwjgl.system.allocator=system"));
+		if (cores >= 12 && memory >= 6144) out.add("-XX:+UseZGC"); else out.addAll(List.of("-XX:+UseG1GC", "-XX:MaxGCPauseMillis=40", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=15"));
 		out.addAll(List.of("-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication", "-XX:+AutoCreateSharedArchive", "-XX:SharedArchiveFile=theclient-start.jsa"));
 		return out;
 	}
@@ -193,6 +195,7 @@ final class Game {
 		// the version's own mods stay out of the player's mods folder, so versions never mix
 		out.add("-Dtheclient.launcher=" + Main.VERSION);
 		out.add("-Dfabric.addMods=" + String.join(line, mods.stream().map(Path::toString).toList()));
+		if (plain) { Path none = root.resolve("no-mods"); Files.createDirectories(none); out.add("-Dfabric.modsFolder=" + none); }
 		out.add(Tree.text(fabric, "mainClass"));
 		words(out, Tree.list(Tree.map(vanilla, "arguments"), "game"), fill);
 		words(out, Tree.list(Tree.map(fabric, "arguments"), "game"), fill);

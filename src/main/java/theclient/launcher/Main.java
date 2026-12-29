@@ -23,12 +23,12 @@ public final class Main {
 		Home home = new Home(folder == null ? Home.usualFolder() : Path.of(folder).toAbsolutePath());
 		if (a.contains("--prepare")) { Game g = new Game(home.root, home.packs.get(0), new Game.Progress()); g.prepare(); System.out.println("missing " + g.missing().size()); java.nio.file.Files.write(home.root.resolve("command.txt"), g.command(Account.NOBODY, home.memory)); return; }
 		if (a.contains("--check")) { check(home); return; }
-		if (picture != null) { System.setProperty("java.awt.headless", "true"); View v = new View(home, false); v.setSize(1000, 620); v.page = List.of("News", "Settings", "Account").contains(String.valueOf(after(a, picture))) ? after(a, picture) : ""; BufferedImage i = new BufferedImage(1000, 620, BufferedImage.TYPE_INT_RGB); v.paint(i.createGraphics()); javax.imageio.ImageIO.write(i, "png", new File(picture)); System.exit(0); }
+		if (picture != null) { System.setProperty("java.awt.headless", "true"); View v = new View(home, false); String page = String.valueOf(after(a, picture)); int pw = after(a, "--wide") == null ? 1000 : Integer.parseInt(after(a, "--wide")), ph = after(a, "--high") == null ? 620 : Integer.parseInt(after(a, "--high")); v.setSize(pw, ph); if (View.PAGES.contains(page)) v.go(page); if (page.equals("Loading")) { v.work = new Game.Progress(); v.work.what = "Downloading Minecraft 26.3"; v.work.all = 400 << 20; v.work.done.set(230 << 20); } if (page.equals("Crash")) v.crash = Crash.look(home.game(), home.game().resolve("logs/launcher.txt"), 0, "26.3"); BufferedImage i = new BufferedImage(pw, ph, BufferedImage.TYPE_INT_RGB); v.paint(i.createGraphics()); Thread.sleep(3500); v.paint(i.createGraphics()); javax.imageio.ImageIO.write(i, "png", new File(picture)); System.exit(0); }
 		SwingUtilities.invokeLater(() -> {
 			JFrame f = new JFrame("TheClient");
 			View v = new View(home, true);
 			v.setPreferredSize(new Dimension(1000, 620));
-			f.setContentPane(v); f.pack(); f.setMinimumSize(new Dimension(820, 540)); f.setIconImage(v.icon());
+			f.setContentPane(v); f.pack(); f.setMinimumSize(new Dimension(820, 540)); f.setIconImages(View.icons());
 			f.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
 			f.setLocationRelativeTo(null); Swap.arrive(f, v); f.setVisible(true); v.requestFocusInWindow();
 		});
