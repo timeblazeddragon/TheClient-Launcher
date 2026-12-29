@@ -169,7 +169,7 @@ final class View extends JPanel {
 				w.done.set(1); w.all = 1; w.what = "Starting the game";
 				// from here on the friends belong to the game
 				friends.pause();
-				tones.done(); Thread.sleep(500);
+				tones.done();
 				long since = System.currentTimeMillis();
 				Process now = g.start(Account.NOBODY, home.memory);
 				var window = SwingUtilities.getWindowAncestor(this);

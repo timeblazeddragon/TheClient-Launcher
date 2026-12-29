@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -150,11 +151,29 @@ final class Game {
 			Net.load(need, progress.done, progress.stop);
 		}
 		for (Path p : marks) p.toFile().setExecutable(true, false);
+		warm();
 		progress.what = "Getting TheClient " + pack.version() + " ready";
 		Files.createDirectories(folder());
 		mods = pack.unpack(root.resolve("versions").resolve(pack.version()).resolve("mods"), folder());
 		Files.createDirectories(mark().getParent());
 		Files.writeString(mark(), "");
+	}
+
+	/**
+	 * Java starts faster when it finds its own classes already sorted in a file, and our file for the game can only be built on top of that one.
+	 * Mojang's Java comes without it, so it is made here once. It takes about a second.
+	 */
+	private void warm() {
+		try {
+			Path home = java.getParent().getParent(), at = home.resolve(system().equals("windows") ? "bin/server" : "lib/server"), old = folder().resolve("theclient-start.jsa");
+			if (!Files.isDirectory(at) || Files.exists(at.resolve("classes_coh.jsa"))) return;
+			progress.what = "Teaching Java to start faster";
+			Process p = new ProcessBuilder(java.toString(), "-XX:+UseCompactObjectHeaders", "-Xshare:dump").directory(root.toFile()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+			if (!p.waitFor(60, TimeUnit.SECONDS)) { p.destroyForcibly(); p.waitFor(5, TimeUnit.SECONDS); Files.deleteIfExists(at.resolve("classes_coh.jsa")); }
+			// one that was built on something else is of no use
+			Files.deleteIfExists(old);
+		} catch (IOException e) { System.err.println("Java starts as fast as before: " + e.getMessage()); }
+		catch (InterruptedException e) { Thread.currentThread().interrupt(); }
 	}
 
 	// ---------- starting ----------
@@ -163,7 +182,7 @@ final class Game {
 	static List<String> speed(int memory, int cores) {
 		List<String> out = new ArrayList<>(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-Xms256M", "-Xmx" + memory + "M", "-XX:+UnlockExperimentalVMOptions", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25", "-Dorg.lwjgl.system.allocator=system"));
 		if (cores >= 12 && memory >= 6144) out.add("-XX:+UseZGC"); else out.addAll(List.of("-XX:+UseG1GC", "-XX:MaxGCPauseMillis=40", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=15"));
-		out.addAll(List.of("-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication", "-XX:+AutoCreateSharedArchive", "-XX:SharedArchiveFile=theclient-start.jsa"));
+		out.addAll(List.of("-XX:+UseCompactObjectHeaders", "-XX:+UseStringDeduplication", "-XX:+ExplicitGCInvokesConcurrent", "-XX:+AutoCreateSharedArchive", "-XX:SharedArchiveFile=theclient-start.jsa"));
 		return out;
 	}
 	private static void words(List<String> out, List<Object> from, Map<String, String> fill) {
@@ -179,8 +198,7 @@ final class Game {
 	List<String> command(Account who, int memory) throws IOException {
 		String line = File.pathSeparator;
 		StringBuilder jars = new StringBuilder();
-		for (Net.Job j : libraries()) jars.append(j.file()).append(line);
-		jars.append(client().file());
+		for (Net.Job j : libraries()) jars.append(jars.isEmpty() ? "" : line).append(j.file());
 		Path natives = version().resolve("natives");
 		Files.createDirectories(natives);
 		Map<String, String> fill = new LinkedHashMap<>();
@@ -194,6 +212,8 @@ final class Game {
 		words(out, Tree.list(Tree.map(fabric, "arguments"), "jvm"), fill);
 		// the version's own mods stay out of the player's mods folder, so versions never mix
 		out.add("-Dtheclient.launcher=" + Main.VERSION);
+		// Minecraft itself is not in the list of libraries: it has a very long list of its files inside, and Java needs over a minute to read that when it makes its file for faster starts
+		out.add("-Dfabric.gameJarPath.client=" + client().file());
 		out.add("-Dfabric.addMods=" + String.join(line, mods.stream().map(Path::toString).toList()));
 		if (plain) { Path none = root.resolve("no-mods"); Files.createDirectories(none); out.add("-Dfabric.modsFolder=" + none); }
 		out.add(Tree.text(fabric, "mainClass"));
