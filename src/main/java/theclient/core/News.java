@@ -16,6 +16,13 @@ public final class News {
 		this.lines = Collections.unmodifiableList(Arrays.asList(out));
 	}
 	public static final List<News> ALL = Collections.unmodifiableList(Arrays.asList(
+		new News("0.15.12", "A new look",
+			"lantern", "TheClient has a new logo: a lantern. You see it in the lobby and on the launcher, and the game window has its own.",
+			"feather", "Walking looks smoother: blocks no longer jump while you move.",
+			"painting", "The launcher is all new: your pictures, your friends with messages, your time in the game, and help after a crash.",
+			"comparator", "The launcher gives the game less memory, looks at your PC to find fitting settings, and can copy worlds from other launchers."),
+		new News("0.15.11", "A crash less",
+			"redstone", "Adding FerriteCore while the game runs could crash it near walls. It now waits for a restart, and so do other mods that prepare blocks, items or creatures at the start."),
 		new News("0.15.10", "Easier to join friends",
 			"ender_pearl", "Joining a friend now also works when one of your routers is strict. You both need this version for it.",
 			"oak_sign", "When joining a friend does not work, the screen says why.",
