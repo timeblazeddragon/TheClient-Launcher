@@ -402,7 +402,7 @@ final class View extends JPanel {
 		int x = (w - all) / 2, y = h - 58;
 		x += 8 + button(g, "Copy picture", x, y, true, () -> run(() -> { try { Shots.copy(p); } catch (IllegalStateException e) { throw new IOException("Another program holds the clipboard. Try again."); } SwingUtilities.invokeLater(() -> message("The picture is copied.")); }));
 		x += 8 + button(g, "Show in folder", x, y, false, () -> folder(p.getParent()));
-		x += 8 + button(g, gone, x, y, asks("bin"), () -> { if (twice("bin")) { shots.open(null); run(() -> { Shots.bin(p); shots.look(p.getParent()); }); } });
+		if (!p.toString().endsWith(".jpg")) x += 8 + button(g, gone, x, y, asks("bin"), () -> { if (twice("bin")) { shots.open(null); run(() -> { Shots.bin(p); shots.look(p.getParent()); }); } });
 		button(g, "Close", x, y, false, () -> shots.open(null));
 	}
 	/** The lantern as the picture of the window: a simple one for small places, and the whole one. */

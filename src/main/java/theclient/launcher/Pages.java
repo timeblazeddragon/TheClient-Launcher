@@ -33,8 +33,10 @@ final class Pages {
 	Pages(View v) { this.v = v; home = v.home; }
 
 	void scroll(int by) { scroll = Math.max(0, Math.min(most, scroll + by)); }
+	/** Who gets the picture that is picked next, or empty. */
+	private String share = "";
 	void open(String page) {
-		scroll = 0; lines = -1;
+		scroll = 0; lines = -1; if (!page.equals("Pictures")) share = "";
 		if (page.equals("Pictures")) v.shots.look(home.game().resolve("screenshots"));
 		if (!page.equals("Settings")) return;
 		String game = home.packs.isEmpty() ? "26.3" : home.packs.get(v.pick).game();
@@ -44,13 +46,14 @@ final class Pages {
 	void draw(Graphics2D g, int x, int top, int w, int h) {
 		this.x = x; this.w = w; Friends.Row friend = v.friends.row(v.chat); boolean chat = v.page.equals("Chat"); String title = v.page.equals("Copy") && from != null ? "Copy from " + from.name() : v.page.equals("Chat") ? friend == null ? "Friends" : friend.name() : v.page;
 		View.text(g, View.fit(g, title, 28, true, w - 140), x, top + 28, 28, true, View.INK);
-		if (v.page.equals("Pictures")) v.right(g, "Open folder", x + w, top, false, () -> v.folder(home.game().resolve("screenshots")));
+		if (v.page.equals("Pictures") && !share.isEmpty()) { String to = share; v.right(g, "Back", x + w, top, false, () -> v.chat(to)); }
+		else if (v.page.equals("Pictures")) v.right(g, "Open folder", x + w, top, false, () -> v.folder(home.game().resolve("screenshots")));
 		if (v.page.equals("Copy")) v.right(g, "Back", x + w, top, false, () -> v.go("Settings"));
 		if (chat) {
 			v.right(g, "Back", x + w, top, false, () -> v.go("Friends"));
 			Runnable send = () -> { if (!v.typed().isBlank() && v.friends.state() == Friends.State.ON) { v.friends.write(v.chat, v.typed()); v.clear(); } };
-			v.input(g, "chat " + v.chat, v.friends.state() == Friends.State.GAME ? "The game is taking care of your friends right now" : "Write something", x, top + h - 38, w - 92, send); v.button(g, "Send", x + w - 82, top + h - 36, 82, true, send);
-			int left = Wire.TEXT - v.typed().length(); if (left < 60) View.text(g, left + " left", x + w - 160, top + h - 13, 13, false, View.MUTED);
+			v.input(g, "chat " + v.chat, v.friends.state() == Friends.State.GAME ? "Minecraft is running, so write there" : "Write something", x, top + h - 38, w - 184, send); v.button(g, "Picture", x + w - 174, top + h - 36, 82, false, () -> { if (v.friends.state() != Friends.State.ON) return; share = v.chat; v.go("Pictures"); }); v.button(g, "Send", x + w - 82, top + h - 36, 82, true, send);
+			int left = Wire.TEXT - v.typed().length(); if (left < 60) View.text(g, left + " left", x + w - 252, top + h - 13, 13, false, View.MUTED);
 		}
 		int area = h - (chat ? 98 : 48); Rectangle sight = new Rectangle(x, top + 48, w, area);
 		var old = g.getClip(); g.clip(sight); v.sight = sight;
@@ -88,19 +91,20 @@ final class Pages {
 			g.setPaint(new java.awt.GradientPaint(0, py + ch - 44, new Color(0, 0, 0, 0), 0, py + ch, new Color(0, 0, 0, 200))); g.fillRect(px, py + ch - 44, cw, 44);
 			View.text(g, when(p), px + 12, py + ch - 11, 13, false, View.INK); g.setClip(old);
 			if (v.over(px, py, cw, ch)) { g.setColor(v.hue()); g.setStroke(new java.awt.BasicStroke(3)); g.draw(new RoundRectangle2D.Double(px + 1, py + 1, cw - 2, ch - 2, 16, 16)); }
-			v.press(px, py, cw, ch, () -> v.shots.open(p));
+			v.press(px, py, cw, ch, () -> { if (share.isEmpty()) { v.shots.open(p); return; } String to = share; v.friends.share(to, p); v.chat(to); });
 		}
 		y += (all.size() + cols - 1) / cols * (ch + 12);
 	}
 	private void friends(Graphics2D g) {
 		Friends f = v.friends;
 		if (f.state() == Friends.State.NONE) { quiet(g, "Make a TheClient account in the game first. Then your friends show up here."); return; }
-		if (f.state() == Friends.State.GAME) { quiet(g, "The game is taking care of your friends right now. You can write to them there."); return; }
+		if (f.state() == Friends.State.GAME) { quiet(g, "Minecraft is running, so write to your friends there. You can read along here."); group(g, "Friends", f.rows()); return; }
 		box(g, "Add a friend", 104); Runnable ask = () -> { if (!v.typed().isBlank()) { f.add(v.typed()); v.clear(); } };
 		v.input(g, "add", "Their username or friend code", x + 16, y + 48, w - 130, ask); v.button(g, "Ask", x + w - 98, y + 50, 82, true, ask); y += 114;
 		List<Friends.Row> all = f.rows();
 		group(g, "Wants to be your friend", all.stream().filter(r -> r.is() == Mail.Is.ASKS).toList());
-		List<Friends.Row> mine = all.stream().filter(r -> r.is() == Mail.Is.FRIEND).toList();
+		List<Friends.Row> mine = all.stream().filter(r -> r.is() == Mail.Is.FRIEND && !r.group()).toList();
+		group(g, "Groups", all.stream().filter(Friends.Row::group).toList());
 		if (mine.isEmpty()) quiet(g, f.connected() ? "No friends yet. Type a username above to ask somebody." : "Connecting...");
 		group(g, "Online", mine.stream().filter(Friends.Row::here).toList());
 		group(g, "Not here", mine.stream().filter(r -> !r.here()).toList());
@@ -115,10 +119,10 @@ final class Pages {
 			switch (r.is()) {
 				case ASKS -> { end = v.right(g, "Decline", end, at + 6, false, () -> v.friends.answer(id, false)) - 8; end = v.right(g, "Accept", end, at + 6, true, () -> v.friends.answer(id, true)); }
 				case ASKED -> end = v.right(g, "Take back", end, at + 6, false, () -> v.friends.remove(id));
-				default -> { boolean sure = v.asks(id); end = v.right(g, sure ? "Really remove" : "Remove", end, at + 6, sure, () -> { if (v.twice(id)) v.friends.remove(id); }) - 8; end = v.right(g, r.unread() > 0 ? "Read " + r.unread() + " new" : "Write", end, at + 6, r.unread() > 0, () -> v.chat(id)); }
+				default -> { if (v.friends.state() == Friends.State.GAME) { end = v.right(g, r.unread() > 0 ? "Read " + r.unread() + " new" : "Read", end, at + 6, r.unread() > 0, () -> v.chat(id)); break; } boolean sure = v.asks(id); end = v.right(g, r.group() ? sure ? "Really leave" : "Leave" : sure ? "Really remove" : "Remove", end, at + 6, sure, () -> { if (v.twice(id)) { if (r.group()) v.friends.leave(id); else v.friends.remove(id); } }) - 8; end = v.right(g, r.unread() > 0 ? "Read " + r.unread() + " new" : "Write", end, at + 6, r.unread() > 0, () -> v.chat(id)); }
 			}
 			View.text(g, View.fit(g, r.name(), 15, true, end - x - 80), x + 66, at + 20, 15, true, View.INK);
-			String is = r.is() == Mail.Is.ASKS ? r.sure() ? "Says hello" : "Careful, this name may belong to somebody else" : r.is() == Mail.Is.ASKED ? "Has not answered yet" : where(r);
+			String is = r.is() == Mail.Is.ASKS ? r.sure() ? "Says hello" : "Careful, this name may belong to somebody else" : r.is() == Mail.Is.ASKED ? "Has not answered yet" : r.group() ? "Group of " + r.people() : v.friends.state() == Friends.State.GAME ? "" : where(r);
 			View.text(g, View.fit(g, is, 13, false, end - x - 80), x + 66, at + 39, 13, false, r.here() ? View.GREEN : View.MUTED); at += 56;
 		}
 		y += 56 + some.size() * 56;
@@ -129,12 +133,26 @@ final class Pages {
 	private void chat(Graphics2D g, Rectangle sight) {
 		List<Friends.Line> all = v.friends.lines(); int start = y, most = (int) (w * .7);
 		if (all.isEmpty()) quiet(g, "Nothing here yet. Your friend gets your message even when they are offline.");
+		Friends.Row who = v.friends.row(v.chat);
+		if (who != null && !who.known().isEmpty()) for (String s : View.wrap(g, who.known(), 13, w - 8)) { View.text(g, s, x + 4, y + 14, 13, false, View.MUTED); y += 20; }
 		String day = "";
 		for (Friends.Line l : all) {
 			LocalDateTime t = LocalDateTime.ofInstant(Instant.ofEpochMilli(l.time()), ZoneId.systemDefault()); String d = DAY.format(t);
 			if (!d.equals(day)) { day = d; String s = t.toLocalDate().equals(LocalDate.now()) ? "Today" : d; View.text(g, s, x + (w - View.wide(g, s, 13, false)) / 2, y + 16, 13, false, View.INK); y += 28; }
+			if (!l.from().isEmpty()) { View.text(g, l.from(), x + 4, y + 13, 13, true, v.hue()); y += 20; }
+			if (l.picture() != null) {
+				int pw = Math.min(420, most), ph = pw * 9 / 16, px = l.mine() ? x + w - pw : x; Path p = l.picture();
+				if (y + ph > sight.y && y < sight.y + sight.height) {
+					BufferedImage s = v.shots.small(p); var old = g.getClip(); g.clip(new RoundRectangle2D.Double(px, y, pw, ph, 16, 16));
+					g.setColor(View.CELL); g.fillRect(px, y, pw, ph); if (s != null) View.cover(g, s, px, y, pw, ph);
+					g.setPaint(new java.awt.GradientPaint(0, y + ph - 44, new Color(0, 0, 0, 0), 0, y + ph, new Color(0, 0, 0, 200))); g.fillRect(px, y + ph - 44, pw, 44);
+					View.text(g, CLOCK.format(t) + (l.waits() ? ", not received yet" : ""), px + 14, y + ph - 11, 12, false, View.INK); g.setClip(old);
+					v.press(px, y, pw, ph, () -> v.shots.open(p));
+				}
+				y += ph + 8; continue;
+			}
 			List<String> rows = View.wrap(g, l.text(), 15, most - 28); int bw = 0; for (String s : rows) bw = Math.max(bw, View.wide(g, s, 15, false));
-			String low = CLOCK.format(t) + (l.waits() ? ", on its way" : ""); bw = Math.min(most, Math.max(bw, View.wide(g, low, 12, false)) + 28); int bh = 30 + rows.size() * 20, bx = l.mine() ? x + w - bw : x;
+			String low = CLOCK.format(t) + (l.waits() ? ", not received yet" : ""); bw = Math.min(most, Math.max(bw, View.wide(g, low, 12, false)) + 28); int bh = 30 + rows.size() * 20, bx = l.mine() ? x + w - bw : x;
 			if (y + bh > sight.y && y < sight.y + sight.height) {
 				View.plate(g, bx, y, bw, bh, l.mine() ? new Color(0x3A3570) : View.SOLID);
 				for (int i = 0; i < rows.size(); i++) View.text(g, rows.get(i), bx + 14, y + 23 + i * 20, 15, false, View.INK);

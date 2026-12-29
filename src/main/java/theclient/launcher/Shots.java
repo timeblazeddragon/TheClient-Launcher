@@ -43,7 +43,8 @@ final class Shots {
 	}
 	void open(Path p) { open = p; big = null; if (p != null) own.execute(() -> { try { BufferedImage i = load(p, 1920, 1080); if (p.equals(open)) big = i; } catch (IOException | RuntimeException e) { open = null; } changed.run(); }); }
 	private static BufferedImage load(Path p, int w, int h) throws IOException {
-		BufferedImage i = ImageIO.read(p.toFile());
+		// pictures of friends are looked at before they are unpacked
+		BufferedImage i = p.toString().endsWith(".jpg") ? theclient.core.Postcard.open(Files.readAllBytes(p)) : ImageIO.read(p.toFile());
 		if (i == null) throw new IOException("no picture");
 		double s = Math.min(1, Math.max(w / (double) i.getWidth(), h / (double) i.getHeight()));
 		BufferedImage out = new BufferedImage(Math.max(1, (int) (i.getWidth() * s)), Math.max(1, (int) (i.getHeight() * s)), BufferedImage.TYPE_INT_RGB);
